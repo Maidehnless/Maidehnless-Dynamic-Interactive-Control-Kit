@@ -1,0 +1,15 @@
+const assert=require("node:assert/strict"),G=require("./editor/geometry.js");
+const basics={x:10,y:20,w:200,h:70,size:30,minSize:10,padding:2,border:1,radius:4,speed:45};
+const text=G.normalize({...basics,type:"title"});
+assert.equal(text.h,36);
+const resized=G.resize(text,"r",80,100,false);
+assert.equal(resized.w,280);assert.equal(resized.h,36);assert.equal(resized.size,30);
+const left=G.resize(text,"l",-40,0,false);assert.equal(left.x,-30);assert.equal(left.x+left.w,text.x+text.w);
+const artwork=G.normalize({...basics,type:"art",w:100,h:70});assert.equal(artwork.w,artwork.h);
+const artBig=G.resize(artwork,"br",40,60,true);assert.equal(artBig.w,150);assert.equal(artBig.h,150);
+const block=G.resize({...basics,type:"block"},"br",40,20,false);assert.equal(block.w,240);assert.equal(block.h,90);
+const d={width:640,height:144,preview:{width:2560,height:1440,x:100,y:80,grid:true},layers:[text,artwork,{...basics,type:"block"}]};
+const scaled=G.scaleGroup(d,"br",320,72,false);
+assert.equal(scaled.width,960);assert.equal(scaled.height,216);assert.equal(scaled.layers[0].size,45);assert.equal(scaled.layers[0].w,300);assert.equal(scaled.layers[0].x,15);assert.equal(scaled.layers[1].w,150);assert.equal(scaled.layers[1].h,150);assert.equal(scaled.preview.width,2560);assert.equal(scaled.preview.x,100);
+const anchored=G.scaleGroup(d,"tl",-320,-72,false);assert.equal(anchored.preview.x+anchored.width,d.preview.x+d.width);assert.equal(anchored.preview.y+anchored.height,d.preview.y+d.height);assert.equal(G.snap(16,true),20);
+console.log("Geometry tests passed: locked text height, square artwork, independent block sizing, 10px snap, proportional group resize, stable preview resolution.");

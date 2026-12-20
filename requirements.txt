@@ -1,0 +1,5 @@
+Pillow>=10,<13
+websockets>=16,<17
+winrt-Windows.Media.Control>=2.3; sys_platform == "win32"
+winrt-Windows.Storage.Streams>=2.3; sys_platform == "win32"
+winrt-Windows.Media>=2.3; sys_platform == "win32"
