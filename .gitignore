@@ -1,0 +1,20 @@
+# Python environment and cache
+.venv/
+__pycache__/
+*.pyc
+
+# Personal configuration
+/settings.json
+/design.json
+/obs-sync.json
+
+# Custom overlay designs
+/styles/custom/*
+!/styles/custom/.keep
+
+# Generated Streamer.bot import
+/StreamerBot-Setup/DICK-StreamerBot-Import-Local.txt
+
+# Diagnostic files
+*.log
+Search-Diagnostic.txt
