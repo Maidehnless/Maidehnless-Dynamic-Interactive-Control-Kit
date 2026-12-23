@@ -4,6 +4,7 @@ import re
 import sqlite3
 import threading
 from request_input import classify_request
+from diagnostics import log
 
 def result(status,message,**kwargs):
     return dict(status=status,message=message,**kwargs)
@@ -39,16 +40,21 @@ class Requests:
         # Only one queue operation at a time; a dedicated blocking Streamer.bot queue is recommended.
         if not self.lock.acquire(blocking=False):
             old=self.find(id)
-            if old: return {**old,"duplicate":True}
+            if old:
+                log.info("SR id=%s duplicate status=%s",id,old.get("status")); return {**old,"duplicate":True}
+            log.warning("SR id=%s busy",id)
             return result("uncertain","Another request is processing; check the reward queue before retrying.")
         try:
             old=self.find(id)
-            if old: return {**old,"duplicate":True}
+            if old:
+                log.info("SR id=%s duplicate status=%s",id,old.get("status")); return {**old,"duplicate":True}
             try: kind,value=classify_request(query)
             except ValueError as e:
+                log.info("SR id=%s invalid input",id)
                 reply=result("rejected",str(e))
             else:
                 if not self.c.cfg.get("requests_enabled",False):
+                    log.info("SR id=%s disabled",id)
                     reply=result("rejected","Song requests are disabled in Spotify.")
                 else:
                     self.record(id,viewer,query,result("pending","Waiting for Spotify."))

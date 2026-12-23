@@ -40,3 +40,11 @@ const keep=findAll(panel,e=>e.tagName==="label"&&e.children.some(c=>c.textConten
 keep.checked=false;keep.onchange();save.onclick();assert.equal(client.messages.at(-1).config.keepPosition,false);
 receive({type:"obs_config",ok:true,obs:{...obs,config:{...obs.config,keepPosition:false}}});
 assert.equal(keep.checked,false);console.log("Centre preservation toggle passed.");
+
+const link=find(root,"a");
+assert.equal(link.href,"https://github.com/Maidehnless/Maidehnless-Dynamic-Interactive-Control-Kit");
+assert.equal(link.target,"_blank");
+receive({type:"ready",version:1,request_diagnostics:true,settings:{}});
+let prevented=false;link.onclick({preventDefault(){prevented=true}});
+assert(prevented);assert.equal(client.messages.at(-1).type,"open_repository");
+console.log("Repository footer link passed.");

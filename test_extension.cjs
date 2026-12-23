@@ -1,5 +1,5 @@
 const vm=require("node:vm"),fs=require("node:fs"),assert=require("node:assert/strict");
-let client, events={}, menu, intervals=[];
+let client, events={}, menu, intervals=[],timers=[];
 const uri="spotify:track:4iV5W9uYEdYUVa79Axb7Rh";
 class WS {
   static OPEN=1;static CONNECTING=0;
@@ -8,7 +8,7 @@ class WS {
   close(){this.readyState=3;this.onclose?.({code:1000})}
 }
 let queued=[]; const api={Platform:{PlayerAPI:{addToQueue:async items=>{queued.push(items[0].uri);}}},GraphQL:{Definitions:{searchDesktop:"search",getTrack:"track"},Request:async (def,vars)=>{let track={uri,name:"Test Song",artists:{items:[{profile:{name:"Artist A"}}]}};return {data:def==="track"?{trackUnion:track}:{searchV2:{tracksV2:{items:[{item:{data:track}}]}}}};}},Player:{data:{item:{uri,metadata:{title:"Test Song",artist_name:"Artist A","artist_name:1":"Artist B",image_url:"spotify:image:"+"a".repeat(40)}}},isPlaying:()=>true,addEventListener:(name,cb)=>events[name]=cb},Menu:{Item:class{constructor(name,_,cb){menu={name,cb}}register(){}}},PopupModal:{}};
-const ctx={Spicetify:api,WebSocket:WS,console:{info(){},warn(){}},setTimeout:()=>1,clearTimeout(){},setInterval:fn=>intervals.push(fn),Date};
+const ctx={Spicetify:api,WebSocket:WS,console:{info(){},warn(){}},setTimeout:(fn,ms)=>{const timer={fn,ms,active:true};timers.push(timer);return timer;},clearTimeout(t){if(t)t.active=false;},setInterval:fn=>intervals.push(fn),Date};
 vm.runInNewContext(fs.readFileSync("introvert-cafe-bridge.js","utf8").replace("__INTROVERT_CAFE_PAIRING_KEY__","a".repeat(64)),ctx);
 assert.equal(menu.name,"D.I.C.K Overlay");client.readyState=1;client.onopen();
 assert.equal(client.messages[0].type,"hello");
@@ -95,5 +95,17 @@ api.Player.data.item.uri=uri;
  client.onmessage({data:JSON.stringify({type:"settings",ok:true,settings:{requests_enabled:false}})});
  client.onmessage({data:JSON.stringify({type:"song_request",id:"4",kind:"search",value:"test"})});
  await finish();assert.equal(client.messages.at(-1).status,"rejected");
+ // Regression: a never-resolving Spotify queue call must time out and release queueBusy.
+ client.onmessage({data:JSON.stringify({type:"ready",version:1,request_diagnostics:true,settings:{requests_enabled:true}})});
+ api.Platform.PlayerAPI.addToQueue=()=>new Promise(()=>{});
+ client.onmessage({data:JSON.stringify({type:"song_request",id:"hung",kind:"track",value:uri.split(":").pop()})});
+ await finish();assert.equal(client.messages.at(-1).stage,"queue");
+ const timeout=timers.findLast(t=>t.active&&t.ms===7500);assert(timeout);timeout.fn();
+ await finish();assert.equal(client.messages.at(-1).status,"uncertain");assert.match(client.messages.at(-1).message,/timed out/);
+ assert(client.messages.some(m=>m.id==="hung"&&m.stage==="queue_timeout"));
+ api.Platform.PlayerAPI.addToQueue=async()=>{};
+ client.onmessage({data:JSON.stringify({type:"song_request",id:"after-hung",kind:"track",value:uri.split(":").pop()})});
+ await finish();assert.equal(client.messages.at(-1).status,"queued");
+ console.log("Hung queue operation timed out; subsequent request succeeded.");
  console.log("Mocked metadata, legacy search, modal search, URI-only, unavailable search, refusals, direct track, and queue failure passed");
 })().catch(e=>{console.error(e);process.exitCode=1});

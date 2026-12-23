@@ -2,6 +2,7 @@ import json, os, re, queue, threading, time, webbrowser, hmac, urllib.request
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit, parse_qs
+from diagnostics import configure, log, failure, request_id
 import protocol, bridge, installer, media_fallback, settings, song_requests, lifecycle, design, styles, obs_sync
 
 BASE = Path(__file__).resolve().parent
@@ -110,7 +111,7 @@ class Controller:
             cfg=settings.validate({**self.cfg,**cfg})
             tmp=SETTINGS.with_suffix(".tmp"); tmp.write_text(json.dumps(cfg,indent=2),encoding="utf-8"); tmp.replace(SETTINGS); self.cfg=cfg
 
-def serve(controller,requests=None,request_key=None):
+def serve(controller,requests=None,request_key=None,health=None):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self,*a): pass
         def send(self,code,body,mime):
@@ -138,9 +139,11 @@ def serve(controller,requests=None,request_key=None):
                 except (ValueError,UnicodeError,OSError,TypeError) as e:
                     self.json_reply(400,{"error":str(e)})
                 return
-            if not self.authorized(): self.json_reply(403,{"status":"rejected","message":"Invalid local request key."}); return
+            if not self.authorized():
+                if self.path=="/api/song-request": log.warning("SR HTTP 403 authentication failed")
+                self.json_reply(403,{"status":"rejected","message":"Invalid local request key."}); return
             if self.path=="/api/shutdown":
-                self.json_reply(200,{"status":"stopping"}); controller.stop.set(); return
+                log.info("Shutdown requested via HTTP"); self.json_reply(200,{"status":"stopping"}); controller.stop.set(); return
             if self.path!="/api/song-request" or requests is None:
                 self.json_reply(404,{"status":"rejected","message":"Not found."}); return
             try:
@@ -150,10 +153,14 @@ def serve(controller,requests=None,request_key=None):
                 self.connection.settimeout(5)
                 data=json.loads(self.rfile.read(size))
             except (ValueError,UnicodeError,OSError) as e:
-                self.json_reply(400,{"status":"rejected","message":"Invalid JSON request."}); return
+                log.warning("SR HTTP 400 invalid JSON"); self.json_reply(400,{"status":"rejected","message":"Invalid JSON request."}); return
+            rid=request_id(data.get("redemption_id")) if isinstance(data,dict) else "invalid"
+            start=time.monotonic();log.info("SR id=%s HTTP received",rid)
             try: reply=requests.submit(data)
-            except Exception:
+            except Exception as e:
+                log.error("SR id=%s HTTP 500 %s",rid,failure(e))
                 self.json_reply(500,{"status":"uncertain","message":"Bridge error. Check Spotify queue before retrying."}); return
+            log.info("SR id=%s HTTP 200 status=%s duplicate=%s duration_ms=%d",rid,reply.get("status"),bool(reply.get("duplicate")),int((time.monotonic()-start)*1000))
             self.json_reply(200,reply)
         def do_GET(self):
             if self.headers.get("Host") != "127.0.0.1:8787":
@@ -180,6 +187,9 @@ def serve(controller,requests=None,request_key=None):
             if u.path in ("/overlay/style.css","/overlay/overlay.js"):
                 name=u.path.rsplit("/",1)[1]
                 self.send(200,(BASE/"overlay"/name).read_bytes(),"text/css" if name.endswith("css") else "application/javascript"); return
+            if u.path=="/api/health":
+                if not self.authorized() or health is None: self.json_reply(403,{"error":"Unauthorized or unavailable"}); return
+                self.json_reply(200,health()); return
             if u.path=="/api/song-requests":
                 if not self.authorized() or requests is None: self.json_reply(403,{"message":"Invalid local request key."}); return
                 self.json_reply(200,requests.recent()); return
@@ -234,6 +244,8 @@ def main():
             except Exception as e:
                 log(str(e)); return 1
         return 0
+    configure(DATA)
+    log.info("Bridge starting version=1.0.3 require_obs=%s","--require-obs" in sys.argv)
     # Keep keys and request ledger at their existing integration paths. Styles and
     # overlay settings are portable alongside the bridge and its launch scripts.
     try:
@@ -246,6 +258,7 @@ def main():
         if active is None: active=styles.template(STYLE_DIR,"espresso")
         design.save(DESIGN,active)
     except (OSError,ValueError,TypeError) as e:
+        log.error("Bridge startup failed %s",failure(e))
         (DATA/"bridge-error.log").write_text(str(e),encoding="utf-8")
         return 1
     c=Controller(); server=None; ws=None
@@ -259,10 +272,12 @@ def main():
             def submit(self,data):
                 return self.target.submit(data) if self.target else {"status":"rejected","message":"Starting bridge."}
             def recent(self): return self.target.recent() if self.target else []
-        lazy=LazyRequests(); server=serve(c,lazy,key)
+        lazy=LazyRequests(); server=serve(c,lazy,key,lambda: {**ws.health(),"ledger_ready":lazy.target is not None,"require_obs":"--require-obs" in sys.argv})
         lazy.target=song_requests.Requests(DATA/"song-requests.sqlite3",ws,c); ws.start()
+        log.info("HTTP and request ledger ready")
     except Exception as e:
         if server: server.shutdown(); server.server_close()
+        log.error("Bridge startup failed %s",failure(e))
         (DATA/"bridge-error.log").write_text(str(e),encoding="utf-8")
         return 1
     obs_worker=threading.Thread(target=c.obs.run,daemon=True)
@@ -272,7 +287,7 @@ def main():
     try:
         c.stop.wait()
     finally:
-        c.stop.set(); c.obs.notify(); ws.stop(); server.shutdown(); server.server_close(); obs_worker.join(timeout=4)
+        log.info("Bridge stopping"); c.stop.set(); c.obs.notify(); ws.stop(); server.shutdown(); server.server_close(); obs_worker.join(timeout=4)
     return 0
 
 if __name__=="__main__": raise SystemExit(main())

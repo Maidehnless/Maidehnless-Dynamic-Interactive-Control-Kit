@@ -11,7 +11,7 @@ class RequestsTests(unittest.TestCase):
         self.b=bridge.Bridge("a"*64,self.c,port=0);self.b.start()
         self.url="ws://127.0.0.1:"+str(self.b.server.socket.getsockname()[1])
         self.store=song_requests.Requests(Path(self.tmp.name)/"ledger.db",self.b,self.c)
-        self.s=app.serve(self.c,self.store,"b"*64)
+        self.s=app.serve(self.c,self.store,"b"*64,self.b.health)
     def tearDown(self):
         self.s.shutdown();self.s.server_close();self.b.stop();self.tmp.cleanup()
     def post(self,id="test-1",input="coffee artist",key="b"*64):
@@ -43,6 +43,30 @@ class RequestsTests(unittest.TestCase):
             msg=json.loads(ws.recv(timeout=2));self.assertEqual(msg["kind"],"track")
             ws.close();t.join(3);self.assertEqual(out.get(timeout=1)["status"],"uncertain")
             self.assertTrue(self.post("test-2")["duplicate"])
+    def test_health_and_diagnostics(self):
+        self.c.cfg["requests_enabled"]=True
+        url="http://127.0.0.1:8787/api/health"
+        with self.assertRaises(urllib.error.HTTPError) as e:urllib.request.urlopen(url)
+        self.assertEqual(e.exception.code,403)
+        def health():
+            with urllib.request.urlopen(urllib.request.Request(url,headers={"Authorization":"Bearer "+"b"*64})) as r:return json.load(r)
+        self.assertFalse(health()["extension_connected"])
+        with connect(self.url) as ws:
+            ws.send(json.dumps(dict(type="hello",version=1,key="a"*64,song_requests=True)))
+            self.assertTrue(json.loads(ws.recv(timeout=2))["request_diagnostics"])
+            self.assertTrue(health()["request_capable"])
+            out=queue.Queue()
+            with self.assertLogs("dick",level="INFO") as logs:
+                t=threading.Thread(target=lambda:out.put(self.post("log-test","private query")));t.start()
+                msg=json.loads(ws.recv(timeout=2))
+                ws.send(json.dumps(dict(type="song_progress",id=msg["id"],stage="queue")))
+                ws.send(json.dumps(dict(type="song_result",id=msg["id"],status="queued",uri=URI)))
+                t.join(3);self.assertEqual(out.get(timeout=1)["status"],"queued")
+            output=" ".join(logs.output)
+            for expected in ("HTTP received","dispatch","extension_stage=queue","extension_result=queued","HTTP 200"):
+                self.assertIn(expected,output)
+            self.assertNotIn("private query",output)
+            self.assertNotIn("b"*64,output)
     def test_pending_recovery(self):
         self.store.record("pending","viewer","coffee",{"status":"pending","message":"test"})
         ledger=song_requests.Requests(Path(self.tmp.name)/"ledger.db",self.b,self.c)

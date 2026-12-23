@@ -6,9 +6,16 @@ D.I.C.K uses Spicetify to communicate with your Spotify desktop client through a
 
 No Spotify Premium subscription, developer account or Spotify API credentials are required. Normal Spotify account and playback restrictions still apply.
 
-> **Early development — v1.0.2**
+> **Early development — v1.0.3**
 >
 > This is an early public build. Bugs, compatibility issues and breaking changes should be expected, particularly after Spotify, Spicetify or Streamer.bot updates. Test your setup before going live.
+
+## v1.0.3 changes
+
+- Rotating bridge diagnostics for connection, request dispatch, lookup, queue results and HTTP failures.
+- A timeout prevents a stalled Spotify queue call from blocking subsequent requests indefinitely. A timed-out queue operation is uncertain and is never automatically retried.
+- Silent `Restart Bridge.vbs` with shutdown and reconnection verification.
+- GitHub link in the D.I.C.K menu and clearer Streamer.bot error reporting.
 
 ## Requirements
 
@@ -44,6 +51,7 @@ Spotify and the local bridge must both be running for the overlay and requests t
 | `Start Bridge.vbs` | Start the bridge while Spotify is running. It closes automatically after Spotify exits. |
 | `Start OBS Bridge.vbs` | Run the bridge in OBS-dependent mode. It closes when either OBS or Spotify exits. |
 | `Stop Bridge.vbs` | Request a graceful shutdown of the bridge. |
+| `Restart Bridge.vbs` | Stop and restart the bridge, then check that Spotify reconnects. Defaults to Spotify-only lifecycle mode; optionally pass `--require-obs`. |
 | `Remove Extension.bat` | Remove the D.I.C.K extension and stop the bridge. |
 
 The bridge runs silently without a tray icon. It has a startup grace period and checks for required programs periodically, so shutdown is not instantaneous. The first successful launch determines the current bridge mode.
@@ -172,6 +180,16 @@ If the protocol launcher fails, replace its C# sub-action with **Core → System
 
 The imported stop action is available for manual shutdown. No automatic stop on a momentary OBS WebSocket disconnection is configured.
 
+### Optional: moderator restart command
+
+Add a Twitch-only command named `?sr_fix` in Streamer.bot, restrict it to yourself or trusted moderators, and set a global cooldown of 90 seconds. Create a restart action, link it to the command trigger and assign it to the D.I.C.K blocking request queue to avoid interrupting an active request. Add **Core → System → Run a Program**:
+
+- Command: `C:\Windows\System32\wscript.exe`
+- Arguments: the full quoted path to `Restart Bridge.vbs`
+- Wait for Exit: 75 seconds
+
+To preserve OBS-required lifecycle behaviour, append `--require-obs` after the quoted path. This command is deliberately not preconfigured in the import because installation paths differ. The restart launcher will not start a second bridge if shutdown cannot be confirmed; it does not restart Spotify or replay requests. The result is written to the restart log. If reconnecting fails, check Spotify and the logs rather than repeatedly restarting.
+
 ## Troubleshooting
 
 These are common potential problems with an early build. Check the simplest fixes first.
@@ -200,7 +218,15 @@ To upgrade, stop the bridge, back up your folder, copy the updated files over th
 
 The bridge listens only on localhost (HTTP port 8787 and WebSocket port 8788). No public webhook, port forwarding or external server is required. The local overlay is intended for OBS on the same PC; hosted StreamElements services cannot access your localhost. Do not expose the bridge publicly.
 
-For diagnostics, check `%LOCALAPPDATA%\IntrovertCafeSpotify\`, which contains bridge and installer logs as well as compatibility data. Do not share the request key, bridge key, OBS password or other credentials.
+For diagnostics, open `%LOCALAPPDATA%\IntrovertCafeSpotify\`:
+
+- `bridge.log`: UTC-timestamped bridge connections, request IDs, stages and outcomes. Rotates at 1 MiB, retaining three backups.
+- `bridge-restart.log`: restart attempts and reconnection results, also rotated.
+- `bridge-stop.log`, `bridge-error.log`, `extension-install.log`: shutdown, startup and install errors.
+
+For requests that never reach the bridge, check Streamer.bot's own log for the corresponding request ID and the HTTP/transport error. Existing Streamer.bot users should replace the code in their existing command action with `StreamerBot Song Request - Command.cs` and compile it to obtain improved error messages. For the reward action, use `StreamerBot Song Request.cs`, preserving your preferred `AutoManagePoints` value. Fresh installations can use the updated import. Avoid reimporting over configured reward bindings and commands.
+
+The new diagnostics omit request contents, viewer names, authentication keys and passwords. Do not share the request key, bridge key, OBS password, request ledger or other private files.
 
 Please report bugs through GitHub Issues with the D.I.C.K version, Spotify and Spicetify versions, OBS/Streamer.bot versions where relevant, reproduction steps and any relevant error messages or sanitised logs. Windows-native and client-version-specific behaviour is still being validated.
 

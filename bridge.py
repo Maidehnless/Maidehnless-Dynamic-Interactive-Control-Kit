@@ -9,6 +9,7 @@ import threading
 from urllib.parse import urlsplit
 from websockets.sync.server import serve
 from websockets.exceptions import ConnectionClosed
+from diagnostics import log, request_id, failure
 
 VERSION = 1
 PORT = 8788
@@ -55,19 +56,30 @@ class Bridge:
                           ping_interval=10, ping_timeout=10, close_timeout=1, compression=None)
         self.thread=threading.Thread(target=self.server.serve_forever,daemon=True)
         self.thread.start()
+        log.info("WS listening port=%s",self.server.socket.getsockname()[1])
     def handle(self, ws):
+        reason="session ended"
         try:
             hello=json.loads(ws.recv(timeout=5))
             if not isinstance(hello,dict) or hello.get("type")!="hello" or hello.get("version")!=VERSION or not isinstance(hello.get("key"),str) or not hmac.compare_digest(hello["key"].encode(),self.token.encode()):
-                ws.close(1008,"Pairing failed"); return
+                reason="pairing rejected"; log.warning("WS pairing rejected"); ws.close(1008,"Pairing failed"); return
             with self.lock:
                 previous=self.active; self.active=ws; self.capable=hello.get("song_requests")==True
+            log.info("WS paired request_capable=%s",self.capable)
             if previous is not None and previous is not ws:
+                log.info("WS replacing existing session")
                 previous.close(1000,"New extension session")
-            ws.send(json.dumps({"type":"ready","version":VERSION,"settings":self.c.cfg}))
+            ws.send(json.dumps({"type":"ready","version":VERSION,"settings":self.c.cfg,"request_diagnostics":True}))
             while True:
                 data=json.loads(ws.recv(timeout=FRESH_SECONDS))
                 if not isinstance(data,dict): raise ValueError("Invalid message")
+                if data.get("type")=="song_progress":
+                    stage=data.get("stage")
+                    with self.lock:
+                        waiter=self.waiters.get(request_id(data.get("id")))
+                        if waiter and waiter["ws"] is ws and stage in ("received","lookup","queue","queue_timeout","lookup_failed","queue_failed","busy"):
+                            log.info("SR id=%s extension_stage=%s",request_id(data.get("id")),stage)
+                    continue
                 if data.get("type")=="song_result":
                     with self.lock:
                         waiter=self.waiters.get(data.get("id"))
@@ -80,7 +92,9 @@ class Bridge:
                             waiter["result"]=dict(status=status,message=text_field(data.get("message"),300) or "No details",title=title,artists=artists,uri=uri)
                             diagnostic=text_field(data.get("search_diagnostic"),5000)
                             if diagnostic and status=="rejected": waiter["result"]["search_diagnostic"]=diagnostic
+                            log.info("SR id=%s extension_result=%s",request_id(data.get("id")),status)
                             waiter["event"].set()
+                        else: log.warning("SR id=%s late or unmatched result",request_id(data.get("id")))
                     continue
                 if data.get("type")=="shutdown":
                     with self.lock:
@@ -106,6 +120,12 @@ class Bridge:
                     except (ValueError,OSError,TypeError,KeyError) as e:
                         ws.send(json.dumps({"type":"styles","ok":False,"error":str(e)}))
                     continue
+                if data.get("type")=="open_repository":
+                    with self.lock:
+                        if self.active is not ws:return
+                    import webbrowser
+                    threading.Thread(target=webbrowser.open,args=("https://github.com/Maidehnless/Maidehnless-Dynamic-Interactive-Control-Kit",),daemon=True).start()
+                    continue
                 if data.get("type")=="open_editor":
                     with self.lock:
                         if self.active is not ws: return
@@ -127,29 +147,42 @@ class Bridge:
                     if self.active is not ws: return
                     self.c.update_spicetify(track)
                 ws.send('{"type":"ack"}')
-        except (ConnectionClosed, TimeoutError, ValueError, TypeError, UnicodeError):
-            pass
+        except (ConnectionClosed, TimeoutError, ValueError, TypeError, UnicodeError, OSError) as e:
+            reason=failure(e)
+            if isinstance(e,ConnectionClosed): reason+=" code="+str(e.rcvd.code if e.rcvd else 1006)
+        except Exception as e:
+            reason=failure(e);log.error("WS unexpected failure %s",reason)
         finally:
             with self.lock:
                 if self.active is ws:
                     self.active=None; self.capable=False
                     self.c.disconnect_spicetify()
+                    log.info("WS disconnected reason=%s",reason)
                 for waiter in self.waiters.values():
                     if waiter["ws"] is ws: waiter["event"].set()
             try: ws.close()
             except Exception: pass
+    def health(self):
+        with self.lock:
+            return {"extension_connected":self.active is not None,"request_capable":self.capable,
+                    "inflight":len(self.waiters),"requests_enabled":bool(self.c.cfg.get("requests_enabled"))}
     def request_song(self,id,kind,value):
         with self.lock:
             ws=self.active
             if not ws or not self.capable:
+                log.warning("SR id=%s not dispatched connected=%s capable=%s",id,bool(ws),self.capable)
                 return dict(status="rejected",message="Spotify request extension is offline or needs updating.")
             waiter=dict(ws=ws,event=threading.Event(),result=None)
             self.waiters[id]=waiter
         try:
+            log.info("SR id=%s dispatch kind=%s",id,kind)
             ws.send(json.dumps(dict(type="song_request",id=id,kind=kind,value=value)))
-            waiter["event"].wait(18)
-            return waiter["result"] or dict(status="uncertain",message="Spotify did not confirm the result. Check the queue before retrying.")
-        except (ConnectionClosed,OSError):
+            confirmed=waiter["event"].wait(21)
+            if waiter["result"]: return waiter["result"]
+            log.warning("SR id=%s no result reason=%s",id,"session ended" if confirmed else "timeout")
+            return dict(status="uncertain",message="Spotify did not confirm the result. Check the queue before retrying.")
+        except (ConnectionClosed,OSError) as e:
+            log.warning("SR id=%s send failed %s",id,failure(e))
             return dict(status="uncertain",message="Spotify connection lost. Check the queue before retrying.")
         finally:
             with self.lock: self.waiters.pop(id,None)
