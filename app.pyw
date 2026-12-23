@@ -235,14 +235,14 @@ def main():
         token=bridge.persistent_token(KEY_FILE)
         logpath=DATA/"extension-install.log"
         with logpath.open("w",encoding="utf-8") as f:
-            def log(msg):
+            def install_log(msg):
                 print(msg); f.write(str(msg)+"\n"); f.flush()
             try:
-                installer.install(BASE,token,log,"--remove" in sys.argv)
+                installer.install(BASE,token,install_log,"--remove" in sys.argv)
                 try:protocol.configure(BASE,"--remove" in sys.argv)
-                except (OSError,ValueError) as e:log("Optional Spotify launch protocol unavailable: "+str(e))
+                except (OSError,ValueError) as e:install_log("Optional Spotify launch protocol unavailable: "+str(e))
             except Exception as e:
-                log(str(e)); return 1
+                install_log(str(e)); return 1
         return 0
     configure(DATA)
     log.info("Bridge starting version=1.0.3 require_obs=%s","--require-obs" in sys.argv)
