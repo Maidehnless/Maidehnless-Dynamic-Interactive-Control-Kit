@@ -20,6 +20,39 @@ REQUEST_KEY_FILE = DATA / "request-key.txt"
 
 def load_settings(): return settings.load(SETTINGS)
 
+def create_json_once(path,value):
+    """Create missing user data, never overwrite existing settings."""
+    payload=json.dumps(value,indent=2,ensure_ascii=False)
+    try:
+        with path.open("x",encoding="utf-8") as f:f.write(payload)
+    except FileExistsError:pass
+
+def initialize_configuration():
+    """Defaults live in code; keep portable user files and migrate legacy data once."""
+    import shutil
+    for target in (SETTINGS,DESIGN):
+        old=DATA/target.name
+        if not target.exists() and old.exists():
+            # Exclusive creation prevents a concurrent launch from replacing user data.
+            try:
+                with old.open("rb") as source,target.open("xb") as out:shutil.copyfileobj(source,out)
+            except FileExistsError:pass
+    create_json_once(SETTINGS,settings.DEFAULT)
+    obs_default={k:v for k,v in obs_sync.DEFAULT.items() if k!="password"}
+    obs_default.update(quality=2,protectedPassword="")
+    create_json_once(OBS_CONFIG,obs_default)
+    active=None
+    if DESIGN.exists():
+        try:active=design.validate(json.loads(DESIGN.read_text(encoding="utf-8")))
+        except (OSError,ValueError,TypeError,KeyError):
+            log.warning("Existing design could not be read; leaving original file untouched")
+    migrated=styles.migrate(STYLE_DIR,DATA/"Saved Designs",active)
+    if not DESIGN.exists():
+        create_json_once(DESIGN,migrated or styles.template(STYLE_DIR,"espresso"))
+    elif active is not None and migrated!=active:
+        # One-time legacy migration only. Do not rewrite an ordinary existing design at startup.
+        design.save(DESIGN,migrated)
+
 class Controller:
     def __init__(self):
         self.lock=threading.RLock(); self.cfg=load_settings()
@@ -245,18 +278,11 @@ def main():
                 install_log(str(e)); return 1
         return 0
     configure(DATA)
-    log.info("Bridge starting version=1.0.3 require_obs=%s","--require-obs" in sys.argv)
+    log.info("Bridge starting version=1.0.4 require_obs=%s","--require-obs" in sys.argv)
     # Keep keys and request ledger at their existing integration paths. Styles and
     # overlay settings are portable alongside the bridge and its launch scripts.
     try:
-        import shutil
-        for target in (SETTINGS,DESIGN):
-            old=DATA/target.name
-            if not target.exists() and old.exists(): shutil.copy2(old,target)
-        active=design.load(DESIGN,load_settings()) if DESIGN.exists() else None
-        active=styles.migrate(STYLE_DIR,DATA/"Saved Designs",active)
-        if active is None: active=styles.template(STYLE_DIR,"espresso")
-        design.save(DESIGN,active)
+        initialize_configuration()
     except (OSError,ValueError,TypeError) as e:
         log.error("Bridge startup failed %s",failure(e))
         (DATA/"bridge-error.log").write_text(str(e),encoding="utf-8")

@@ -6,9 +6,16 @@ D.I.C.K uses Spicetify to communicate with your Spotify desktop client through a
 
 No Spotify Premium subscription, developer account or Spotify API credentials are required. Normal Spotify account and playback restrictions still apply.
 
-> **Early development — v1.0.3**
+> **Early development — v1.0.4**
 >
 > This is an early public build. Bugs, compatibility issues and breaking changes should be expected, particularly after Spotify, Spicetify or Streamer.bot updates. Test your setup before going live.
+
+## v1.0.4 changes
+
+- Added the moderator-only `?sr_fix` restart command to the Streamer.bot import. The local import generator configures the restart launcher using the actual D.I.C.K folder.
+- Fixed the v1.0.3 startup logger name collision.
+- First launch creates missing settings files automatically. Existing configurations and styles are not shipped with releases or overwritten on normal startup. New fields use defaults without replacing existing preferences.
+- Added a repository `.gitignore` for local settings, designs, generated imports, logs and Python environments.
 
 ## v1.0.3 changes
 
@@ -127,9 +134,11 @@ Skip this section if you only want the now-playing overlay.
 5. In Spotify, enable **Enable viewer song request** and click **Save behaviours**. Start playback and ensure the bridge is connected.
 6. In Streamer.bot, review the imported commands and enable the ones you want. They are disabled by default. Disable any old commands using the same aliases to avoid duplicate requests.
 
-The import includes six actions, three command definitions and a shared blocking queue called **D.I.C.K — Song Requests**. Both request methods use this queue to prevent overlapping operations.
+The import includes seven actions, four command definitions and a shared blocking queue called **D.I.C.K — Song Requests**. Both request methods use this queue to prevent overlapping operations.
 
-If C# references are missing, run `StreamerBot-Setup/Generate Local Import.bat`, select your `Streamer.bot.exe` and save the generated import. Import that file instead. Keep `generate_import.py` and the original import text in the same folder as the BAT file.
+**Recommended if you want the restart command:** run `StreamerBot-Setup/Generate Local Import.bat`, select your `Streamer.bot.exe` and save the generated import. It configures C# assembly references and the restart launcher path based on the D.I.C.K installation folder. Import that file instead of the portable template. Keep the three setup files together inside D.I.C.K. If you move D.I.C.K, regenerate the import or update the restart action's path manually.
+
+Existing users: import only the new SR Bridge Fix action and command if you already configured the other actions. Keep the existing D.I.C.K queue, reward bindings and command permissions; review import overwrite options carefully.
 
 ### Twitch chat commands
 
@@ -138,6 +147,7 @@ If C# references are missing, run `StreamerBot-Setup/Generate Local Import.bat`,
 | `!sr`, `!songrequest`, `!queue` | Queue a requested song | Everyone |
 | `?sr`, `?songrequest`, `?queue` | Toggle chat-based song requests on/off | Broadcaster and moderators |
 | `%sr`, `%songrequest`, `%queue` | Toggle channel point song requests on/off | Broadcaster and moderators |
+| `?sr_fix` | Restart the local bridge (90-second global cooldown) | Broadcaster and moderators |
 
 **Request examples:**
 
@@ -180,15 +190,18 @@ If the protocol launcher fails, replace its C# sub-action with **Core → System
 
 The imported stop action is available for manual shutdown. No automatic stop on a momentary OBS WebSocket disconnection is configured.
 
-### Optional: moderator restart command
+### Moderator restart command
 
-Add a Twitch-only command named `?sr_fix` in Streamer.bot, restrict it to yourself or trusted moderators, and set a global cooldown of 90 seconds. Create a restart action, link it to the command trigger and assign it to the D.I.C.K blocking request queue to avoid interrupting an active request. Add **Core → System → Run a Program**:
+The imported **SR Bridge Fix** action and `?sr_fix` command restart the bridge without closing Spotify. The command is disabled initially, restricted to moderators (and broadcaster) and has a 90-second global cooldown. It uses the existing D.I.C.K blocking request queue and waits up to 75 seconds.
 
-- Command: `C:\Windows\System32\wscript.exe`
-- Arguments: the full quoted path to `Restart Bridge.vbs`
-- Wait for Exit: 75 seconds
+Generate the local import as described above to automatically configure the launcher. If using the portable import directly, edit its Run a Program sub-action before enabling the command:
 
-To preserve OBS-required lifecycle behaviour, append `--require-obs` after the quoted path. This command is deliberately not preconfigured in the import because installation paths differ. The restart launcher will not start a second bridge if shutdown cannot be confirmed; it does not restart Spotify or replay requests. The result is written to the restart log. If reconnecting fails, check Spotify and the logs rather than repeatedly restarting.
+- Target: `C:\Windows\System32\wscript.exe` (adjust for your Windows installation).
+- Working Directory: your D.I.C.K installation folder.
+- Arguments: the full quoted path to `Restart Bridge.vbs`.
+- Wait maximum: 75 seconds.
+
+To preserve OBS-required lifecycle behaviour, append `--require-obs` after the quoted path. The launcher will not start a second bridge if shutdown cannot be confirmed. It does not restart Spotify or replay requests. Check `bridge-restart.log` for the result.
 
 ## Troubleshooting
 
@@ -214,7 +227,7 @@ The bridge also provides `tools/Test Song Request.bat` to test requests. **This 
 
 ## Updating, data and bug reports
 
-To upgrade, stop the bridge, back up your folder, copy the updated files over the existing installation and run `Install Extension.bat` again. Preserve `settings.json`, `design.json`, `obs-sync.json` and `styles/custom/` (including the style migration marker in `styles/`). Do not move the Python `.venv`; let the installer recreate it if necessary.
+To upgrade, stop the bridge, back up your folder, copy the updated files over the existing installation and run `Install Extension.bat` again. The release never includes `settings.json`, `design.json`, `obs-sync.json`, user custom styles or the migration marker. These are created when missing. Keep these files in your existing installation; do not delete the installation folder before extracting an update. Existing settings are read on launch, and missing configuration properties use their defaults. The `.gitignore` protects local data from accidental Git commits (it does not untrack files previously committed). Do not move the Python `.venv`; let the installer recreate it if necessary.
 
 The bridge listens only on localhost (HTTP port 8787 and WebSocket port 8788). No public webhook, port forwarding or external server is required. The local overlay is intended for OBS on the same PC; hosted StreamElements services cannot access your localhost. Do not expose the bridge publicly.
 

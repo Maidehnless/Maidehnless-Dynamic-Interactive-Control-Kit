@@ -1,4 +1,4 @@
-/* D.I.C.K Spicetify bridge, v1.0.3.
+/* D.I.C.K Spicetify bridge, v1.0.4.
    Installer replaces the local pairing key. No Spotify credentials are read. */
 (() => {
   "use strict";
@@ -457,7 +457,7 @@
       setTimeout(()=>{if(savePending){savePending=false;message.textContent="No save confirmation. Try again.";}},5000);
     },true);
     buttons.append(save,button("Copy URL",async()=>{try{await navigator.clipboard.writeText(url.value);message.textContent="URL copied.";}catch(_){url.select();message.textContent=document.execCommand("copy")?"URL copied.":"Press Ctrl+C to copy.";}}));root.append(buttons);
-    const repo=element("a","GitHub — D.I.C.K v1.0.3",{fontSize:"12px",textAlign:"center",color:"#b3b3b3",textDecoration:"underline"});
+    const repo=element("a","GitHub — D.I.C.K v1.0.4",{fontSize:"12px",textAlign:"center",color:"#b3b3b3",textDecoration:"underline"});
     repo.href="https://github.com/Maidehnless/Maidehnless-Dynamic-Interactive-Control-Kit";repo.target="_blank";repo.rel="noopener noreferrer";
     repo.onclick=e=>{if(ready&&diagnosticsEnabled){e.preventDefault();socket.send(JSON.stringify({type:"open_repository"}));}};
     root.append(repo);
