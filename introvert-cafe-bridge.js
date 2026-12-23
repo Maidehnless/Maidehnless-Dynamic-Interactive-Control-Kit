@@ -1,4 +1,4 @@
-/* D.I.C.K Spicetify bridge, v1.0.4.
+/* D.I.C.K Spicetify bridge, v1.0.5.
    Installer replaces the local pairing key. No Spotify credentials are read. */
 (() => {
   "use strict";
@@ -7,7 +7,7 @@
   const VERSION = 1;
   const DEFAULT = {width:640,height:144,art:104,title_size:32,artist_size:24,background:"#21160E",accent:"#FFF0DB",secondary:"#DFC3A0",opacity:85,hide_paused:true,use_fallback:false,requests_enabled:false};
   let settings = {...DEFAULT}, modal = null, savePending=false;
-  let socket, reconnect, heartbeat, retry = 1000, ready = false, lastAck = 0, diagnosticsEnabled=false;
+  let socket, reconnect, heartbeat, retry = 1000, ready = false, lastAck = 0, diagnosticsEnabled=false, heartbeatTimeout=90000, independentHeartbeat=false;
   const tag = "[D.I.C.K]";
   function artwork(value) {
     if (typeof value !== "string") return "";
@@ -63,17 +63,19 @@
     try { ws = new WebSocket(URL); } catch(e) { schedule(); return; }
     socket = ws;
     const deadline = setTimeout(() => { if (!ready && socket === ws) ws.close(); },6000);
-    ws.onopen = () => ws.send(JSON.stringify({type:"hello",version:VERSION,key:KEY,song_requests:true}));
+    ws.onopen = () => ws.send(JSON.stringify({type:"hello",version:VERSION,key:KEY,song_requests:true,release:"1.0.5"}));
     ws.onmessage = event => {
       if (socket !== ws) return;
       try {
         const msg = JSON.parse(event.data);
         if (msg.type === "ready" && msg.version === VERSION) {
           clearTimeout(deadline); ready = true; retry = 1000; lastAck=Date.now(); diagnosticsEnabled=msg.request_diagnostics===true;
+          independentHeartbeat=Number.isFinite(msg.heartbeat_timeout_ms);
+          heartbeatTimeout=independentHeartbeat?Math.max(90000,msg.heartbeat_timeout_ms):90000;
           settings={...DEFAULT,...msg.settings};
           if (modal?.root.isConnected) modal.load(settings);
           console.info(tag,"Connected to local companion"); send();
-        } else if (msg.type === "ack") lastAck=Date.now();
+        } else if (msg.type === "ack" || msg.type === "heartbeat_ack") lastAck=Date.now();
         else if (msg.type === "styles") { if(modal?.root.isConnected) modal.loadStyles(msg); }
         else if (msg.type === "obs_config") { if(modal?.root.isConnected) modal.loadObsResult(msg); }
         else if (msg.type === "song_request") { handleSong(ws,msg); }
@@ -89,6 +91,7 @@
       clearTimeout(deadline);
       if (socket !== ws) return;
       ready = false; socket = null; savePending=false; diagnosticsEnabled=false;
+      console.info(tag,"Bridge disconnected; reconnect in "+retry+" ms (code "+event.code+")");
       if (event.code === 1008) console.warn(tag,"Pairing failed: reinstall extension.");
       schedule();
     };
@@ -292,6 +295,7 @@
   }
   async function handleSong(ws,msg) {
     let invoked=false,track=null;
+    const expired=()=>Number.isFinite(msg.expires_at_ms)&&Date.now()>=msg.expires_at_ms;
     const transmit=(message)=>{
       if(socket!==ws||!ready||ws.readyState!==WebSocket.OPEN)return false;
       try{ws.send(JSON.stringify(message));return true;}catch{return false;}
@@ -302,12 +306,14 @@
     if(queueBusy){progress("busy");reply("rejected","Another request is processing.");return;}
     queueBusy=true;
     try {
+      if(expired()){reply("rejected","Song request expired before processing.");return;}
       if(!settings.requests_enabled){reply("rejected","Song requests are disabled.");return;}
       if(!snapshot()) {reply("rejected","Start your Spotify playlist before requesting songs.");return;}
       if(typeof Spicetify.Platform?.PlayerAPI?.addToQueue!=="function"){reply("rejected","Add to queue is unavailable in this Spotify client.");return;}
       progress("lookup");
       track=await deadline(lookup(msg.kind,msg.value),10000);
       if(socket!==ws||!ready||ws.readyState!==WebSocket.OPEN||!settings.requests_enabled){reply("rejected","Connection or requests disabled.");return;}
+      if(expired()){reply("rejected","Song request expired before adding to queue.");return;}
       if(!snapshot()){reply("rejected","No active song. Try again after playback resumes.");return;}
       invoked=true;progress("queue");
       // A hung Spotify promise must not keep queueBusy set forever. Its outcome
@@ -457,7 +463,7 @@
       setTimeout(()=>{if(savePending){savePending=false;message.textContent="No save confirmation. Try again.";}},5000);
     },true);
     buttons.append(save,button("Copy URL",async()=>{try{await navigator.clipboard.writeText(url.value);message.textContent="URL copied.";}catch(_){url.select();message.textContent=document.execCommand("copy")?"URL copied.":"Press Ctrl+C to copy.";}}));root.append(buttons);
-    const repo=element("a","GitHub — D.I.C.K v1.0.4",{fontSize:"12px",textAlign:"center",color:"#b3b3b3",textDecoration:"underline"});
+    const repo=element("a","GitHub — D.I.C.K v1.0.5",{fontSize:"12px",textAlign:"center",color:"#b3b3b3",textDecoration:"underline"});
     repo.href="https://github.com/Maidehnless/Maidehnless-Dynamic-Interactive-Control-Kit";repo.target="_blank";repo.rel="noopener noreferrer";
     repo.onclick=e=>{if(ready&&diagnosticsEnabled){e.preventDefault();socket.send(JSON.stringify({type:"open_repository"}));}};
     root.append(repo);
@@ -482,8 +488,15 @@
       Spicetify.Player.addEventListener(name, () => { send(); setTimeout(send,150); });
     new Spicetify.Menu.Item("D.I.C.K Overlay",false,openSettings).register();
     heartbeat = setInterval(() => {
-      if (ready && Date.now()-lastAck>10000) socket?.close();
-      else send();
+      if (!ready || socket?.readyState!==WebSocket.OPEN) return;
+      if (Date.now()-lastAck>heartbeatTimeout) {
+        console.warn(tag,"Bridge heartbeat acknowledgement timed out");
+        socket.close();return;
+      }
+      if(independentHeartbeat) {
+        try { socket.send(JSON.stringify({type:"heartbeat"})); } catch { socket.close();return; }
+      }
+      send();
     },3000);
     connect();
 

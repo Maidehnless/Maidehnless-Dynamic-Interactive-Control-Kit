@@ -25,7 +25,8 @@ class RequestsTests(unittest.TestCase):
         self.assertEqual(self.post()["status"],"rejected")
         self.c.cfg["requests_enabled"]=True
         self.assertEqual(self.post("test-2","https://open.spotify.com/album/"+URI.split(":")[-1])["status"],"rejected")
-        self.assertEqual(self.post("test-3")["status"],"rejected") # no extension
+        with patch.object(bridge,"RECONNECT_WAIT",.05):
+            self.assertIn("disconnected",self.post("test-3")["message"]) # no extension
     def test_end_to_end(self):
         self.c.cfg["requests_enabled"]=True
         with connect(self.url) as ws:

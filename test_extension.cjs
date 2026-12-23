@@ -1,5 +1,6 @@
 const vm=require("node:vm"),fs=require("node:fs"),assert=require("node:assert/strict");
 let client, events={}, menu, intervals=[],timers=[];
+let clock=Date.now(); class MockDate extends Date { static now(){return clock;} }
 const uri="spotify:track:4iV5W9uYEdYUVa79Axb7Rh";
 class WS {
   static OPEN=1;static CONNECTING=0;
@@ -8,7 +9,7 @@ class WS {
   close(){this.readyState=3;this.onclose?.({code:1000})}
 }
 let queued=[]; const api={Platform:{PlayerAPI:{addToQueue:async items=>{queued.push(items[0].uri);}}},GraphQL:{Definitions:{searchDesktop:"search",getTrack:"track"},Request:async (def,vars)=>{let track={uri,name:"Test Song",artists:{items:[{profile:{name:"Artist A"}}]}};return {data:def==="track"?{trackUnion:track}:{searchV2:{tracksV2:{items:[{item:{data:track}}]}}}};}},Player:{data:{item:{uri,metadata:{title:"Test Song",artist_name:"Artist A","artist_name:1":"Artist B",image_url:"spotify:image:"+"a".repeat(40)}}},isPlaying:()=>true,addEventListener:(name,cb)=>events[name]=cb},Menu:{Item:class{constructor(name,_,cb){menu={name,cb}}register(){}}},PopupModal:{}};
-const ctx={Spicetify:api,WebSocket:WS,console:{info(){},warn(){}},setTimeout:(fn,ms)=>{const timer={fn,ms,active:true};timers.push(timer);return timer;},clearTimeout(t){if(t)t.active=false;},setInterval:fn=>intervals.push(fn),Date};
+const ctx={Spicetify:api,WebSocket:WS,console:{info(){},warn(){}},setTimeout:(fn,ms)=>{const timer={fn,ms,active:true};timers.push(timer);return timer;},clearTimeout(t){if(t)t.active=false;},setInterval:fn=>intervals.push(fn),Date:MockDate};
 vm.runInNewContext(fs.readFileSync("introvert-cafe-bridge.js","utf8").replace("__INTROVERT_CAFE_PAIRING_KEY__","a".repeat(64)),ctx);
 assert.equal(menu.name,"D.I.C.K Overlay");client.readyState=1;client.onopen();
 assert.equal(client.messages[0].type,"hello");
@@ -106,6 +107,15 @@ api.Player.data.item.uri=uri;
  api.Platform.PlayerAPI.addToQueue=async()=>{};
  client.onmessage({data:JSON.stringify({type:"song_request",id:"after-hung",kind:"track",value:uri.split(":").pop()})});
  await finish();assert.equal(client.messages.at(-1).status,"queued");
+ client.onmessage({data:JSON.stringify({type:"ready",version:1,heartbeat_timeout_ms:90000,settings:{requests_enabled:true}})});
+ clock+=16000;intervals[0]();
+ assert.equal(client.readyState,1);assert.equal(client.messages.at(-2).type,"heartbeat");assert.equal(client.messages.at(-1).type,"snapshot");
+ client.onmessage({data:JSON.stringify({type:"heartbeat_ack"})});
+ clock+=80000;intervals[0]();assert.equal(client.readyState,1);
+ client.onmessage({data:JSON.stringify({type:"song_request",id:"expired",kind:"track",value:uri.split(":").pop(),expires_at_ms:clock-1})});
+ await finish();assert.equal(client.messages.at(-1).status,"rejected");assert.match(client.messages.at(-1).message,/expired/);
+ clock+=11000;intervals[0]();assert.equal(client.readyState,3);
+ console.log("Delayed heartbeat survived; expired request rejected; genuinely stale socket closed.");
  console.log("Hung queue operation timed out; subsequent request succeeded.");
  console.log("Mocked metadata, legacy search, modal search, URI-only, unavailable search, refusals, direct track, and queue failure passed");
 })().catch(e=>{console.error(e);process.exitCode=1});

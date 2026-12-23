@@ -278,7 +278,7 @@ def main():
                 install_log(str(e)); return 1
         return 0
     configure(DATA)
-    log.info("Bridge starting version=1.0.4 require_obs=%s","--require-obs" in sys.argv)
+    log.info("Bridge starting version=1.0.5 require_obs=%s","--require-obs" in sys.argv)
     # Keep keys and request ledger at their existing integration paths. Styles and
     # overlay settings are portable alongside the bridge and its launch scripts.
     try:

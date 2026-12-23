@@ -6,9 +6,17 @@ D.I.C.K uses Spicetify to communicate with your Spotify desktop client through a
 
 No Spotify Premium subscription, developer account or Spotify API credentials are required. Normal Spotify account and playback restrictions still apply.
 
-> **Early development — v1.0.4**
+> **Early development — v1.0.5**
 >
 > This is an early public build. Bugs, compatibility issues and breaking changes should be expected, particularly after Spotify, Spicetify or Streamer.bot updates. Test your setup before going live.
+
+## v1.0.5 changes
+
+- Separate 90-second connection tolerance from 12-second metadata freshness; native WebSocket ping/pong and independent extension heartbeats preserve sessions during delayed Spotify timers.
+- Requests arriving while disconnected wait up to 10 seconds for a request-capable extension, then dispatch once. Already-dispatched requests are never replayed.
+- The overall request budget remains within the existing 25-second Streamer.bot HTTP timeout (a longer reconnect leaves less time for Spotify lookup and queue confirmation). No Streamer.bot reimport is required.
+- Improved logs for heartbeat gaps, extension release, connection duration, reconnections and request wait times. Authentication and request ledger remain unchanged.
+- Reinstall the extension after copying the files so both the bridge and Spotify use the new connection logic.
 
 ## v1.0.4 changes
 
